@@ -1,95 +1,110 @@
-# Pallessiani — loja online e painel de gestão
+![Pallessiani: a fashion store, its back office and the systems behind it](docs/assets/hero.jpg)
 
-**Pallessiani** é uma loja online de calçado, roupa e acessórios para o mercado português, que desenhei e desenvolvi de raiz: a loja que o cliente vê, o painel de gestão, as integrações com fornecedores, pagamentos e publicidade, e um conjunto de agentes de IA que ajudam a manter o catálogo.
+Technical case study of **[pallessiani.pt](https://pallessiani.pt)**, an online store for footwear, clothing and accessories. I designed and built the storefront, the admin panel, the integrations and the AI agents that help maintain the catalogue.
 
-> O código-fonte está num repositório privado, por ser um projeto comercial ativo.
-> **Se estiver a avaliar a minha candidatura e quiser ver o código, envie-me o seu utilizador GitHub e dou acesso.**
-> Contacto: [LinkedIn](https://linkedin.com/in/zacarias-barros-dos-santos-950980308) · contacto.pallessiani@gmail.com
+[Visit the store](https://pallessiani.pt) · [Versão portuguesa](README.pt.md)
 
----
+> This is a commercial project, so this repository contains documentation only. If you are evaluating my work and want a code walkthrough, contact me on [LinkedIn](https://linkedin.com/in/zacarias-barros-dos-santos-950980308).
 
-## Capturas de ecrã
+## Product
 
-| Computador | Telemóvel |
-| --- | --- |
-| ![Página inicial no computador](docs/desktop-inicio.jpg) | ![Página inicial no telemóvel](docs/mobile-inicio.jpg) |
+![Shopping by category on the storefront](docs/assets/storefront.jpg)
 
-| Novidades (telemóvel) | Conjuntos com pontos clicáveis |
-| --- | --- |
-| ![Grelha de produtos com carrossel de fotografias](docs/mobile-novidades.jpg) | ![Conjunto completo com pontos que levam a cada peça](docs/mobile-conjuntos.jpg) |
+![Product page with colour, size and photo selection](docs/assets/product.jpg)
 
----
+![Mobile views: categories, product page and complete outfits](docs/assets/mobile.jpg)
 
-## O que o projeto faz
+Screenshots of the public store, December 2026.
 
-**Loja**
-- Catálogo por categoria, cartões de produto com carrossel de fotografias, cores e tamanhos
-- "Conjuntos completos": fotografias de outfits com pontos clicáveis que levam a cada peça
-- Carrinho, conta de cliente (email ou Google) e CAPTCHA (Cloudflare Turnstile) no login
-- Checkout com Stripe, incluindo MB WAY, Multibanco e IVA calculado por região (Continente, Madeira, Açores)
-- Antes de aceitar a encomenda, o checkout confirma com o fornecedor a cor, o tamanho e a quantidade
-- Emails de encomenda e envio, consentimento de cookies e Google Analytics 4 só com autorização
+## The problem
 
-**Painel de gestão**
-- Produtos, coleções, clientes, fornecedores, canais e tráfego
-- Tratamento automático de fotografias: remoção de fundo com um modelo BiRefNet (ONNX), imagens geradas com IA e triagem das fotos rejeitadas
-- Estatísticas de campanhas de Facebook e Instagram através da Meta Marketing API
+A small store that sells through suppliers depends on systems it does not control. Stock changes without warning, product data arrives in mixed languages and formats, and each service fails in its own way. One person also has to run it.
 
-**Automação e agentes de IA**
-- Tarefa agendada que sincroniza o stock com os fornecedores e verifica os canais de venda
-- Regras diárias, sem IA, que limpam dados de produto e arquivam coleções vazias e rascunhos antigos
-- Agentes de IA (API da Anthropic / Claude) que trabalham sobre o catálogo com limites de segurança:
-  - cada execução tem um teto de tempo e de número de alterações
-  - todas as alterações podem ser desfeitas
-  - os agentes nunca mudam preços nem apagam produtos
-  - a frequência de cada agente é escolhida no painel
+The platform addresses this by checking suppliers before accepting an order, cleaning catalogue data automatically, and keeping every automated change limited and reversible.
 
----
+## Engineering highlights
 
-## Integrações
+### Stock is confirmed before the order
 
-| Área | Serviço |
-| --- | --- |
-| Base de dados, autenticação e armazenamento | Supabase (PostgreSQL) |
-| Pagamentos e impostos | Stripe (Checkout, webhooks, Stripe Tax) |
-| Fornecedores | AliExpress, CJ Dropshipping, Printful, BigBuy |
-| Publicidade | Meta Marketing API (Graph API) |
-| IA | API da Anthropic (Claude), BiRefNet via ONNX Runtime |
-| Email | SMTP (encomendas e envios) |
-| Análise | Google Analytics 4 com consentimento |
-| Alojamento e tarefas agendadas | Vercel |
-
----
-
-## Stack técnica
-
-- **Frontend e servidor:** TypeScript, React 19, TanStack Start (Router + Query), Tailwind CSS 4, Radix UI
-- **Dados:** Supabase / PostgreSQL, Drizzle ORM, validação com Zod
-- **Qualidade:** Vitest + Testing Library, ESLint, Prettier, GitHub Actions com análise de segurança (CodeQL)
-- **Segurança:** Content-Security-Policy, HSTS e restantes cabeçalhos de segurança, segredos só no servidor
-- **Ferramentas:** Bun, Vite, Git; desenvolvido com o Claude Code como par de programação
-
----
-
-## Arquitetura
+At checkout, the server asks the supplier to confirm the exact colour, size and quantity. If the supplier does not answer, the order is not accepted.
 
 ```mermaid
-flowchart LR
-  C[Cliente] --> L[Loja<br/>TanStack Start na Vercel]
-  A[Painel de gestão] --> L
-  L --> S[(Supabase<br/>Postgres, Auth, Storage)]
-  L --> P[Stripe<br/>pagamentos e IVA]
-  L --> F[Fornecedores<br/>AliExpress, CJ, Printful, BigBuy]
-  L --> M[Meta Marketing API]
-  T[Tarefas agendadas] --> L
-  T --> G[Agentes de IA<br/>API da Anthropic]
-  G --> S
+flowchart TD
+  A[Customer starts checkout] --> B[Server asks the supplier about<br/>colour, size and quantity]
+  B --> C{Confirmed?}
+  C -- yes --> D[Create the Stripe payment page]
+  C -- "no, or no answer" --> E[Order not accepted]
 ```
+
+**Trade-off:** a supplier outage can block a sale, which is better than charging for something that cannot be delivered.
+
+### AI agents with limits
+
+Agents use the Claude API to improve catalogue data. They are treated as untrusted workers:
+
+- each run has a maximum duration and number of changes;
+- every change is recorded and can be undone;
+- agents never change prices or delete products;
+- the owner sets how often each agent runs.
+
+Simple daily cleaning uses fixed rules, without a model.
+
+### Payments and Portuguese tax
+
+Stripe Checkout supports MB WAY and Multibanco, the usual local methods. VAT is calculated by region, because mainland Portugal, Madeira and the Azores have different rates.
+
+### Product photos from many sources
+
+Supplier photos vary in size, background and quality. The admin panel can remove backgrounds with a BiRefNet model running on ONNX Runtime, sort rejected photos and prepare AI-generated outfit images.
+
+## Architecture
+
+![Architecture: storefront and admin panel use one application server connected to Supabase, Stripe, suppliers and Meta; scheduled jobs run AI agents behind guardrails](docs/assets/architecture.svg)
+
+## Technology by responsibility
+
+| Layer | Technology | Role |
+| --- | --- | --- |
+| Interface | React 19, Tailwind CSS 4, Radix UI | Storefront and admin panel |
+| Application | TypeScript, TanStack Start, Router and Query | Server rendering, routes and data loading |
+| Validation | Zod | Checks data at the edges of the system |
+| Data | Supabase, PostgreSQL | Database, authentication and file storage |
+| Payments | Stripe Checkout, webhooks, Stripe Tax | Payment and VAT |
+| Suppliers | AliExpress, CJ Dropshipping, Printful | Products and availability |
+| Applied AI | Claude API, BiRefNet, ONNX Runtime | Catalogue agents and background removal |
+| Marketing | Meta Marketing API, Google Analytics 4 | Campaign results; analytics only with consent |
+| Hosting | Vercel | Application and scheduled jobs |
+
+## Quality and security
+
+- Automated tests with Vitest and Testing Library, plus ESLint.
+- GitHub Actions, including CodeQL security analysis.
+- Content Security Policy, HSTS and other security headers.
+- Secrets stay on the server. Login uses a Cloudflare Turnstile challenge.
+- Cookie consent is required before analytics.
+
+## Status
+
+| Part | State |
+| --- | --- |
+| Storefront, product pages and outfits | Live |
+| Checkout, tax and order emails | Implemented |
+| Admin panel and scheduled stock sync | In use |
+| Catalogue agents | Implemented, with limits and undo |
+| Meta campaign statistics | Connected |
+| BigBuy supplier | Adapter written, not in use |
+
+This repository does not publish sales, order or traffic figures.
+
+## What this project demonstrates
+
+- **Integration design:** several external services, each with its own failure handling.
+- **Applied AI:** useful autonomy with clear limits and human control.
+- **Full-stack engineering:** interface, server, data, payments and deployment.
+- **Product thinking:** decisions based on how a small store actually operates.
+
+I used Claude Code as a pair programmer during development.
 
 ---
 
-## O que aprendi
-
-- Ligar vários fornecedores e serviços externos num só fluxo e lidar com as falhas de cada um (por exemplo, recusar a encomenda se o fornecedor não confirmar o stock)
-- Dar autonomia a agentes de IA sem perder o controlo: limites por execução, alterações reversíveis e ações proibidas
-- Pôr em produção um projeto real, com pagamentos, IVA, privacidade (RGPD) e segurança
+Built by [Zacarias Barros dos Santos](https://github.com/Zacasboy) · [LinkedIn](https://linkedin.com/in/zacarias-barros-dos-santos-950980308) · contacto.pallessiani@gmail.com
